@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.44";
+const APP_VERSION = "3.9.45";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -10264,6 +10264,13 @@ async function applySwap(entry) {
    v3.9.43 — SIM DATABASE: sample file + bulk upload (Secondary <-> Primary)
    ============================================================ */
 function cleanSimCell(v) {
+  // v3.9.45 — Excel stores long numbers as real numbers; read the raw value
+  // (NOT the displayed "5.75423E+12" text). 15+ digit numbers lost precision
+  // in Excel itself, so those are flagged instead of guessed.
+  if (typeof v === "number") {
+    if (Number.isFinite(v) && Number.isInteger(v) && Math.abs(v) < 1e15) v = String(v);
+    else v = v.toExponential();
+  }
   let x = String(v ?? "").trim().replace(/^['"`]+|['"`]+$/g, "").replace(/[\s ]/g, "");
   x = x.replace(/\.0+$/, "");
   return x;
@@ -10323,7 +10330,7 @@ async function buildSimDbUploadPlan(file) {
   const wb = XLSX.read(buf, { type: "array", raw: true });
   const sheet = wb.Sheets[wb.SheetNames[0]];
   if (!sheet) throw new Error("File khaali hai.");
-  const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+  const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" });
   if (!grid.length) throw new Error("File khaali hai.");
 
   // Find columns by header name; fall back to first 3 columns.
