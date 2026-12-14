@@ -12586,3 +12586,32 @@ select:focus {
   }
   .donut-card .section-heading { padding-right: 22px; margin-bottom: 4px !important; }
 }
+
+/* ============================================================
+   v3.9.40 — STICKY TABLE HEADERS (desktop)
+   • Table fits the page  → header sticks to the top while the PAGE scrolls
+   • Table wider than page → table gets its own scroll box (.tw-scroll),
+     header sticks inside it
+   ============================================================ */
+@media (min-width: 1024px) {
+  .table-wrap { overflow-x: clip; overflow-y: visible; }
+  .table-wrap.tw-scroll {
+    overflow: auto;
+    max-height: calc(100vh - 90px);
+  }
+  .table-wrap table thead th,
+  .table-wrap table thead {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+  /* thead sticky + th sticky together can double-offset in some browsers: keep th only */
+  .table-wrap table thead { position: static; }
+  .table-wrap table thead th { background-clip: padding-box; }
+}
+@media (min-width: 1024px) {
+  .table-wrap table thead th {
+    background: linear-gradient(180deg, #1e40af, #1d4ed8) !important;
+    color: #fff;
+  }
+}
