@@ -12410,7 +12410,8 @@ select:focus {
    • search / chips / content aligned to the same 10px gutter
    ============================================================ */
 @media (max-width: 1023px) {
-  html, body { overflow-x: hidden; max-width: 100%; }
+  html, body { max-width: 100%; }
+  .app { overflow-x: clip; }
 
   .app { padding: 10px 10px 18px !important; max-width: 100% !important; }
   .main { padding: 0 !important; min-width: 0; }
