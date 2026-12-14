@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.41";
+const APP_VERSION = "3.9.42";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -10109,7 +10109,7 @@ async function executeBulkSwap(swapped) {
     showToast(`❌ 0 swapped, ${errorCount} failed. First error: ${firstErr.slice(0, 80)}. See console.`, true);
   } else {
     console.error("Partial swap failures:", errors);
-    showToast(`⚠️ ${successCount} OK, ${errorCount} failed. See console for details.`, true);
+    showToast(`⚠️ ${successCount} OK, ${errorCount} failed. First error: ${(errors[0]?.message || "").slice(0, 90)}`, true);
   }
 }
 
@@ -10126,15 +10126,44 @@ async function applySwap(entry) {
   if (entry.simRecordId) {
     const existing = sims.find((s) => s.id === entry.simRecordId);
     if (existing) {
-      const updated = {
-        ...existing,
-        primaryNumber: newPrimary || null,
-        secondaryNumber: newSecondary || null,
-      };
-      await updateSim(updated);
-      const idx = sims.findIndex((s) => s.id === existing.id);
-      if (idx >= 0) sims[idx] = updated;
-      didAnyUpdate = true;
+      // v3.9.42 — Duplicate guard: another sims row may ALREADY hold the target
+      // secondary (ICCID) → "sims_secondary_number_key" violation. In that case
+      // MERGE into that row and remove the wrongly-filled one.
+      const norm = (v) => String(v || "").trim().toLowerCase();
+      const dup = newSecondary
+        ? sims.find((x) => x.id !== existing.id && norm(x.secondaryNumber) === norm(newSecondary))
+        : null;
+      if (dup) {
+        const dupPrimary = norm(dup.primaryNumber);
+        if (dupPrimary && dupPrimary !== norm(newPrimary)) {
+          throw new Error(
+            `Conflict: ICCID ${newSecondary} already exists with a different primary (${dup.primaryNumber}). Fix manually.`
+          );
+        }
+        const mergedNotes = [dup.notes, existing.notes].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" | ") || null;
+        const merged = {
+          ...dup,
+          primaryNumber: newPrimary || dup.primaryNumber || null,
+          notes: mergedNotes,
+        };
+        await updateSim(merged);
+        const di = sims.findIndex((x) => x.id === dup.id);
+        if (di >= 0) sims[di] = merged;
+        await deleteSim(existing.id);
+        const ei = sims.findIndex((x) => x.id === existing.id);
+        if (ei >= 0) sims.splice(ei, 1);
+        didAnyUpdate = true;
+      } else {
+        const updated = {
+          ...existing,
+          primaryNumber: newPrimary || null,
+          secondaryNumber: newSecondary || null,
+        };
+        await updateSim(updated);
+        const idx = sims.findIndex((s) => s.id === existing.id);
+        if (idx >= 0) sims[idx] = updated;
+        didAnyUpdate = true;
+      }
     }
   }
 
