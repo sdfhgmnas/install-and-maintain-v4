@@ -12615,3 +12615,6 @@ select:focus {
     color: #fff;
   }
 }
+
+/* v3.9.48 — Not my SIM badge */
+.badge-danger.not-my-sim{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;font-weight:700;white-space:nowrap;margin-left:4px}
