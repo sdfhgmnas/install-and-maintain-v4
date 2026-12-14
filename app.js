@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.45";
+const APP_VERSION = "3.9.46";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -1561,6 +1561,15 @@ function findSimByPrimary(primary) {
   if (!primary) return null;
   const v = String(primary).trim().toLowerCase();
   return sims.find((s) => (s.primaryNumber || "").toLowerCase() === v) || null;
+}
+
+/* v3.9.46 — if the typed value is a known PRIMARY (not an ICCID), return the
+   matching SIM so callers can swap it for the secondary automatically. */
+function simFromPrimaryEntry(value) {
+  const v = String(value || "").trim();
+  if (!v || findSimBySecondary(v)) return null;
+  const sim = findSimByPrimary(v);
+  return sim && sim.secondaryNumber ? sim : null;
 }
 
 /* ============================================================
@@ -4644,6 +4653,29 @@ function openAkashEditInstallation(installId) {
     });
   });
 
+  // v3.9.46 — two-way SIM autofill: primary -> secondary and secondary -> primary
+  (function () {
+    const secEl = modal.querySelector("#aiSecondarySim");
+    const priEl = modal.querySelector("#aiPrimarySim");
+    const hint = modal.querySelector("#aiSimHint");
+    if (!secEl || !priEl) return;
+    const note = (html) => { if (hint) hint.innerHTML = `<span class="hint-found">${html}</span>`; };
+    priEl.addEventListener("input", () => {
+      const sim = findSimByPrimary(priEl.value.trim());
+      if (sim && sim.secondaryNumber) {
+        secEl.value = sim.secondaryNumber;
+        note(`✓ Primary matched — Secondary (ICCID) auto-filled`);
+      }
+    });
+    secEl.addEventListener("input", () => {
+      const sim = findSimBySecondary(secEl.value.trim());
+      if (sim && sim.primaryNumber && canSeePrimary()) {
+        priEl.value = sim.primaryNumber;
+        note(`✓ Secondary matched — Primary auto-filled`);
+      }
+    });
+  })();
+
   modal.querySelector('[data-act="save"]').onclick = async () => {
     const vehicleNo = modal.querySelector("#aiVehicle").value.trim();
     const gpsModel = modal.querySelector("#aiModel").value.trim();
@@ -5398,9 +5430,11 @@ function renderInstallForm() {
   // Live SIM lookup as Akash types the ICCID — shows whether the primary
   // is already known so he doesn't worry about the long number.
   document.getElementById("instSim")?.addEventListener("input", (e) => {
-    const v = e.target.value.trim();
+    let v = e.target.value.trim();
     const h = document.getElementById("instSimHint");
     if (!h) return;
+    const byPri = simFromPrimaryEntry(v);
+    if (byPri) { e.target.value = byPri.secondaryNumber; v = byPri.secondaryNumber; showToast("Primary mila — Secondary (ICCID) auto-fill ho gaya"); }
 
     // Show autocomplete dropdown for partial matches
     showSimSuggestions(v);
@@ -5934,9 +5968,11 @@ function renderRepairForm() {
   }
 
   document.getElementById("newSimNo")?.addEventListener("input", (e) => {
-    const v = e.target.value.trim();
+    let v = e.target.value.trim();
     const h = document.getElementById("newSimHint");
     if (!h) return;
+    const byPri = simFromPrimaryEntry(v);
+    if (byPri) { e.target.value = byPri.secondaryNumber; v = byPri.secondaryNumber; showToast("Primary mila — Secondary (ICCID) auto-fill ho gaya"); }
     showRepairSimSuggestions(v);
     if (!v) {
       h.textContent = "Enter the 20-digit ICCID. System auto-checks Stock + SIM Database.";
