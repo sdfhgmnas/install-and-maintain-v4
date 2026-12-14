@@ -1,7 +1,7 @@
 // Service worker — app shell caching with network-first for HTML so updates
 // arrive quickly, and stale-while-revalidate for JS/CSS so the app loads
 // fast offline. Backend API calls are never cached (always live).
-const VERSION = "v3.9.42";
+const VERSION = "v3.9.44";
 const SHELL = `gps-tracker-shell-${VERSION}`;
 
 const SHELL_FILES = [
@@ -23,7 +23,7 @@ const SHELL_FILES = [
 ];
 
 self.addEventListener("install", (event) => {
-  // v3.9.42 — fetch every shell file fresh from the network (bypass HTTP cache)
+  // v3.9.44 — fetch every shell file fresh from the network (bypass HTTP cache)
   // so the new version is fully ready before the page is told to reload.
   event.waitUntil(
     caches.open(SHELL).then((cache) =>
