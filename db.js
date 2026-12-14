@@ -329,6 +329,48 @@ async function deleteSim(simId) {
   return true;
 }
 
+// v3.9.43 — Bulk upsert (chunked). rows: [{primaryNumber, secondaryNumber, notes?}]
+// Returns { ok: n, failed: [{secondary, message}] }. Falls back to row-by-row
+// inside a failed chunk so one bad row never blocks the rest.
+async function bulkUpsertSims(rows, onProgress) {
+  const out = { ok: 0, failed: [] };
+  const now = new Date().toISOString();
+  const toPayload = (r) => {
+    const p = {
+      primary_number: r.primaryNumber ? String(r.primaryNumber).trim() || null : null,
+      secondary_number: String(r.secondaryNumber).trim(),
+      updated_at: now,
+    };
+    if (r.notes) p.notes = r.notes;
+    return p;
+  };
+  // Rows with notes and without must be sent separately (uniform keys per request).
+  const groups = [rows.filter((r) => !r.notes), rows.filter((r) => r.notes)];
+  let done = 0;
+  for (const group of groups) {
+    for (let i = 0; i < group.length; i += 100) {
+      const chunk = group.slice(i, i + 100);
+      const { error } = await getDb()
+        .from("sims")
+        .upsert(chunk.map(toPayload), { onConflict: "secondary_number" });
+      if (!error) {
+        out.ok += chunk.length;
+      } else {
+        for (const r of chunk) {
+          const { error: e2 } = await getDb()
+            .from("sims")
+            .upsert(toPayload(r), { onConflict: "secondary_number" });
+          if (e2) out.failed.push({ secondary: r.secondaryNumber, message: e2.message });
+          else out.ok++;
+        }
+      }
+      done += chunk.length;
+      if (onProgress) onProgress(done, rows.length);
+    }
+  }
+  return out;
+}
+
 // Upsert a SIM by secondary_number (the unique permanent identifier).
 // If the SIM exists, primary_number is updated (and notes if provided).
 // If not, a new row is inserted.
