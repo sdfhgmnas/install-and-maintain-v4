@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.39";
+const APP_VERSION = "3.9.41";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -2823,16 +2823,18 @@ function downloadAsExcel(sheets, baseName) {
   XLSX.writeFile(wb, `${baseName}-${todayFileStamp()}.xlsx`);
 }
 
-function exportInstallationsToExcel() {
-  const installs = loadInstallations();
-  const rows = installs.map((i) => ({
+/* v3.9.41 — Installations export with From / To date filter */
+function installationsExportRows(list) {
+  return list.map((i) => ({
     "Vehicle No": i.vehicleNo || "",
     "GPS Model": i.gpsModel || "",
     "Current IMEI": getCurrentImei(i),
     "Current SIM (Primary)": resolvePrimarySim(getCurrentSim(i)) || "",
-    "SIM ICCID (Secondary)": i.secondarySim || (i.simHistory[0]?.secondaryValue) || "",
+    "SIM ICCID (Secondary)": i.secondarySim || (i.simHistory?.[0]?.secondaryValue) || "",
     "MAC ID": i.macId || "",
     "Sensor No": i.sensorNo || "",
+    "Calibration Files": (i.calibrationFiles || []).length,
+    "Vehicle Photos": (i.vehiclePhotos || []).length,
     "IMEI History": (i.imeiHistory || []).map((h) => h.value).join(" → "),
     "SIM History": (i.simHistory || []).map((h) => h.value).join(" → "),
     "Created By": i.createdBy || "",
@@ -2840,8 +2842,96 @@ function exportInstallationsToExcel() {
     "Tasks Complete": Object.values(i.tasks || {}).filter((t) => t?.completedAt).length,
     "Tasks Pending": INSTALL_TASK_TYPES.filter((t) => !(i.tasks?.[t]?.completedAt)).length,
   }));
-  downloadAsExcel([{ name: "Installations", rows }], "installations");
-  showToast(`Exported ${rows.length} installations.`);
+}
+
+function filterInstallationsByDate(fromStr, toStr) {
+  const all = loadInstallations();
+  // Inputs are local dates (YYYY-MM-DD). From = 00:00:00, To = 23:59:59.999 local.
+  const from = fromStr ? new Date(fromStr + "T00:00:00").getTime() : null;
+  const to = toStr ? new Date(toStr + "T23:59:59.999").getTime() : null;
+  return all.filter((i) => {
+    const t = new Date(i.createdAt).getTime();
+    if (isNaN(t)) return from == null && to == null;
+    if (from != null && t < from) return false;
+    if (to != null && t > to) return false;
+    return true;
+  });
+}
+
+function exportInstallationsToExcel() {
+  const fmt = (d) => {
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+  const today = new Date();
+  const total = loadInstallations().length;
+  showModal(
+    `
+    <div class="modal-icon">📥</div>
+    <h3>Download installations (Excel)</h3>
+    <p class="modal-desc">Date range choose karo (created date ke hisaab se). Khaali chhodoge to saari installations aayengi.</p>
+    <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+      <label style="flex:1 1 140px;">From
+        <input type="date" id="expFrom" max="${fmt(today)}" />
+      </label>
+      <label style="flex:1 1 140px;">To
+        <input type="date" id="expTo" max="${fmt(today)}" />
+      </label>
+    </div>
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin:0.6rem 0;">
+      <button type="button" class="btn btn-outline btn-sm" data-preset="today">Today</button>
+      <button type="button" class="btn btn-outline btn-sm" data-preset="7">Last 7 days</button>
+      <button type="button" class="btn btn-outline btn-sm" data-preset="30">Last 30 days</button>
+      <button type="button" class="btn btn-outline btn-sm" data-preset="month">This month</button>
+      <button type="button" class="btn btn-outline btn-sm" data-preset="all">All</button>
+    </div>
+    <div id="expCount" style="font-weight:700; color:#1e40af; margin-bottom:0.4rem;"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary modal-close">Cancel</button>
+      <button type="button" class="btn btn-primary modal-confirm">↓ Download Excel</button>
+    </div>
+    `,
+    async () => {
+      const f = document.getElementById("expFrom").value;
+      const t = document.getElementById("expTo").value;
+      if (f && t && f > t) {
+        showToast("From date, To date se pehle honi chahiye.", true);
+        return false;
+      }
+      const list = filterInstallationsByDate(f, t);
+      if (!list.length) {
+        showToast("Is date range me koi installation nahi mili.", true);
+        return false;
+      }
+      const range = f || t ? `-${f || "start"}_to_${t || "today"}` : "";
+      downloadAsExcel([{ name: "Installations", rows: installationsExportRows(list) }], `installations${range}`);
+      showToast(`Exported ${list.length} installations.`);
+    }
+  );
+  const fromEl = document.getElementById("expFrom");
+  const toEl = document.getElementById("expTo");
+  const countEl = document.getElementById("expCount");
+  const update = () => {
+    const n = filterInstallationsByDate(fromEl.value, toEl.value).length;
+    countEl.textContent = `${n} of ${total} installations match`;
+  };
+  fromEl.addEventListener("change", update);
+  toEl.addEventListener("change", update);
+  modal.querySelectorAll("[data-preset]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const p = b.dataset.preset;
+      const end = new Date();
+      let start = null;
+      if (p === "today") start = new Date();
+      else if (p === "7") { start = new Date(); start.setDate(start.getDate() - 6); }
+      else if (p === "30") { start = new Date(); start.setDate(start.getDate() - 29); }
+      else if (p === "month") start = new Date(end.getFullYear(), end.getMonth(), 1);
+      fromEl.value = start ? fmt(start) : "";
+      toEl.value = start ? fmt(end) : "";
+      update();
+    });
+  });
+  update();
 }
 
 function exportSimsToExcel() {
@@ -3203,6 +3293,54 @@ function renderNeedsCalibrationCard(allInstalls) {
     </section>
   `;
 }
+
+/* v3.9.40 — Quick calibration upload (admin) — pick files, upload, merge, refresh */
+function quickUploadCalibration(instId) {
+  const inst = (loadInstallations() || []).find((x) => x.id === instId);
+  if (!inst) { showToast("Installation not found.", true); return; }
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = true;
+  input.accept = ".pdf,.xlsx,.xls,.ods,.csv,image/png,image/jpeg,image/webp,image/heic,image/heif";
+  input.style.display = "none";
+  document.body.appendChild(input);
+  input.addEventListener("change", async () => {
+    const files = Array.from(input.files || []);
+    input.remove();
+    if (!files.length) return;
+    let list = Array.isArray(inst.calibrationFiles) ? [...inst.calibrationFiles] : [];
+    let ok = 0, failed = [];
+    for (let n = 0; n < files.length; n++) {
+      const f = files[n];
+      showToast(`⏳ Uploading ${n + 1}/${files.length}: ${f.name}…`);
+      try {
+        const meta = await uploadCalibrationFile(inst.id, f, currentUser || "admin");
+        list.push(meta);
+        await updateInstallationCalibrationFiles(inst.id, list);
+        inst.calibrationFiles = [...list];
+        ok++;
+      } catch (e) {
+        failed.push(`${f.name}: ${e.message || "failed"}`);
+      }
+    }
+    render();
+    if (failed.length) showToast(`✓ ${ok} uploaded · ❌ ${failed[0]}`, true);
+    else showToast(`✓ ${ok} calibration file${ok > 1 ? "s" : ""} uploaded for ${inst.vehicleNo}.`);
+  });
+  input.click();
+}
+
+/* v3.9.40 — Sticky table header. Tables that fit the page scroll with the page
+   (header sticks to top). Tables wider than the screen get their own scroll box
+   with the header stuck inside it. */
+function fixStickyTables() {
+  document.querySelectorAll(".table-wrap").forEach((w) => {
+    const t = w.querySelector("table");
+    if (!t || !w.clientWidth) return;
+    w.classList.toggle("tw-scroll", t.scrollWidth > w.clientWidth + 2);
+  });
+}
+window.addEventListener("resize", () => { try { fixStickyTables(); } catch (e) {} });
 
 function bindNeedsCalibrationHandlers() {
   document.querySelectorAll(".needs-calib-upload-btn").forEach((btn) => {
@@ -8546,7 +8684,7 @@ function renderInstallationsPage() {
                         const calibIndicator = calibCount > 0
                           ? `<button type="button" class="badge badge-ok calib-quick-dl" data-id="${i.id}" title="Download combined (PDF/Excel/ODS merged into one Excel + images)" style="cursor:pointer; border:none;">📎 ${calibCount} ⬇</button>`
                           : installationNeedsCalibration(i)
-                          ? `<span class="badge badge-warn" title="Sensor + MAC configured but no calibration uploaded">📎 pending</span>`
+                          ? `<button type="button" class="badge badge-warn calib-quick-up" data-id="${i.id}" title="Sensor + MAC configured but no calibration uploaded — tap to upload" style="cursor:pointer; border:none;">📎 pending ⬆</button>`
                           : "";
                         return `
                 <tr>
@@ -8561,6 +8699,7 @@ function renderInstallationsPage() {
                   <td class="date-cell">${escapeHtml(formatDateTime(i.createdAt))}</td>
                   <td class="row-actions">
                     <button type="button" class="btn btn-outline btn-sm view-tl-btn" data-id="${i.id}" title="View vehicle timeline">📅</button>
+                    <button type="button" class="btn btn-outline btn-sm calib-quick-up" data-id="${i.id}" title="Upload calibration file(s): PDF / Excel / ODS / CSV / photo">📎⬆</button>
                     <button type="button" class="btn btn-outline btn-sm edit-btn" data-id="${i.id}" title="Edit">✎</button>
                     <button type="button" class="btn btn-outline btn-sm live-toggle-btn" data-id="${i.id}" title="Set Live status">🟢/🔴</button>
                     <button type="button" class="btn btn-danger btn-sm admin-delete-install-btn" data-id="${i.id}" title="Delete installation (restores stock)">🗑</button>
@@ -8671,6 +8810,7 @@ function renderInstallationsPage() {
                       <div class="tk-actions">
                         <button type="button" class="btn btn-outline btn-sm view-tl-btn" data-id="${i.id}">📅 Timeline</button>
                         <button type="button" class="btn btn-primary btn-sm edit-btn" data-id="${i.id}">✎ Edit</button>
+                        <button type="button" class="btn btn-outline btn-sm calib-quick-up" data-id="${i.id}">📎 Calibration</button>
                         <button type="button" class="btn btn-outline btn-sm live-toggle-btn" data-id="${i.id}">🟢/🔴 Status</button>
                         <button type="button" class="btn btn-danger btn-sm admin-delete-install-btn" data-id="${i.id}" title="Delete installation">🗑 Delete</button>
                       </div>
@@ -8726,6 +8866,13 @@ function renderInstallationsPage() {
   // v3.9.22 — Needs-calibration card → opens Edit modal straight to Upload
   bindNeedsCalibrationHandlers();
   // v3.9.23 — Quick-download combined calibration from table row
+  // v3.9.40 — Admin: 1-tap calibration upload from table row / mobile card
+  app.querySelectorAll(".calib-quick-up").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      quickUploadCalibration(btn.dataset.id);
+    });
+  });
   app.querySelectorAll(".calib-quick-dl").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -12587,6 +12734,7 @@ function render() {
 
   // Restore scroll position after render
   _lastRenderedView = view;
+  try { requestAnimationFrame(fixStickyTables); } catch (e) {}
   if (sameView) {
     // Mid-action re-render — restore previous scroll position
     requestAnimationFrame(() => {
