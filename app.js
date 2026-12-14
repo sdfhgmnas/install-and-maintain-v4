@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.46";
+const APP_VERSION = "3.9.47";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -2839,7 +2839,7 @@ function installationsExportRows(list) {
     "GPS Model": i.gpsModel || "",
     "Current IMEI": getCurrentImei(i),
     "Current SIM (Primary)": resolvePrimarySim(getCurrentSim(i)) || "",
-    "SIM ICCID (Secondary)": i.secondarySim || (i.simHistory?.[0]?.secondaryValue) || "",
+    "SIM ICCID (Secondary)": getCurrentSecondary(i),
     "MAC ID": i.macId || "",
     "Sensor No": i.sensorNo || "",
     "Calibration Files": (i.calibrationFiles || []).length,
@@ -3516,6 +3516,20 @@ function getCurrentSim(inst) {
   return "";
 }
 
+/* v3.9.46 — Secondary (ICCID) of an installation. If it isn't stored, look it up
+   in the SIM database from the stored Primary number (reverse of getCurrentSim). */
+function getCurrentSecondary(inst) {
+  const active = [...(inst.simHistory || [])].reverse().find((s) => s.active) || (inst.simHistory || []).at(-1);
+  const direct = inst.secondarySim || active?.secondaryValue || (active?.value && isLikelyIccid(active.value) ? active.value : "");
+  if (direct) return direct;
+  const pri = String(active?.value || "").trim().toLowerCase();
+  if (pri) {
+    const hit = (sims || []).find((x) => (x.primaryNumber || "").trim().toLowerCase() === pri);
+    if (hit && hit.secondaryNumber) return hit.secondaryNumber;
+  }
+  return "";
+}
+
 function findInstallationByImei(imei) {
   const q = imei.trim().toLowerCase();
   if (!q) return null;
@@ -4020,7 +4034,7 @@ function renderAkashHome() {
                 vehicle: inst.vehicleNo,
                 imei: getCurrentImei(inst),
                 model: inst.gpsModel,
-                sim: inst.secondarySim || ([...(inst.simHistory || [])].reverse().find((h) => h.active)?.secondaryValue) || "",
+                sim: getCurrentSecondary(inst),
                 mac: inst.macId,
                 sensor: inst.sensorNo,
                 calibrationFiles: Array.isArray(inst.calibrationFiles) ? inst.calibrationFiles : [],
@@ -4270,7 +4284,7 @@ function openAkashEditInstallation(installId) {
   const curImei = getCurrentImei(inst) || "";
   const activeSim = (inst.simHistory || []).find((h) => h.active) || (inst.simHistory || [])[inst.simHistory?.length - 1] || {};
   const curPrimary = activeSim.value || "";
-  const curSecondary = inst.secondarySim || activeSim.secondaryValue || "";
+  const curSecondary = getCurrentSecondary(inst);
 
   modal.innerHTML = `
     <h3>✎ Edit installation</h3>
@@ -6713,7 +6727,7 @@ function openEditInstallation(id) {
   const currentImei = activeImeiEntry?.value || "";
   const activeSimEntry = (inst.simHistory || []).find((h) => h.active) || (inst.simHistory || [])[inst.simHistory?.length - 1];
   const currentPrimary = activeSimEntry?.value || "";
-  const currentSecondary = inst.secondarySim || activeSimEntry?.secondaryValue || "";
+  const currentSecondary = getCurrentSecondary(inst);
 
   showModal(
     `
@@ -7701,7 +7715,7 @@ function renderTimeline() {
     const hay = [
       inst.vehicleNo,
       inst.gpsModel,
-      inst.secondarySim || "",
+      getCurrentSecondary(inst),
       ...inst.imeiHistory.map((h) => h.value),
       ...inst.simHistory.map((s) => s.value),
     ]
@@ -8628,7 +8642,7 @@ function renderInstallationsPage() {
       i.gpsModel,
       i.macId,
       i.sensorNo,
-      i.secondarySim || "",
+      getCurrentSecondary(i),
       ...i.imeiHistory.map((h) => h.value),
       ...i.simHistory.map((s) => s.value),
       ...i.simHistory.map((s) => s.secondaryValue || ""),
@@ -8643,7 +8657,7 @@ function renderInstallationsPage() {
     imei: (i) => getCurrentImei(i),
     gpsModel: (i) => i.gpsModel,
     vehicleNo: (i) => i.vehicleNo,
-    secondary: (i) => i.secondarySim || "",
+    secondary: (i) => getCurrentSecondary(i),
     primary: (i) => resolvePrimarySim(getCurrentSim(i)) || getCurrentSim(i),
     sensorNo: (i) => i.sensorNo,
     macId: (i) => i.macId,
@@ -8722,7 +8736,7 @@ function renderInstallationsPage() {
                       .map((i) => {
                         const currentImei = getCurrentImei(i) || "—";
                         const currentSim = getCurrentSim(i);
-                        const secondary = i.secondarySim || (digitsOnly(currentSim).length >= 18 ? currentSim : "");
+                        const secondary = getCurrentSecondary(i) || (digitsOnly(currentSim).length >= 18 ? currentSim : "");
                         const resolvedPrimary = (() => {
                           if (currentSim && digitsOnly(currentSim).length < 18) return currentSim;
                           return resolvePrimarySim(currentSim) || "";
@@ -9500,7 +9514,7 @@ function buildUnifiedSimList() {
     // Prefer top-level secondarySim, fall back to the latest history entry's
     // secondaryValue so old records that didn't set secondarySim still land in
     // the correct column.
-    let secondary = norm(inst.secondarySim);
+    let secondary = norm(getCurrentSecondary(inst));
     if (!secondary) {
       const activeHist = [...(inst.simHistory || [])].reverse().find((s) => s.active) || (inst.simHistory || []).at(-1);
       secondary = norm(activeHist?.secondaryValue);
@@ -11494,7 +11508,7 @@ function findExistingCode(value, options = {}) {
   for (const inst of installations) {
     const currentImei = getCurrentImei(inst) || "";
     const currentSim = getCurrentSim(inst) || "";
-    const secondary = inst.secondarySim || "";
+    const secondary = getCurrentSecondary(inst);
     if (currentImei === norm) {
       return {
         source: "install",
