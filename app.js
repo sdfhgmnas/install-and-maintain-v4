@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.42";
+const APP_VERSION = "3.9.44";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -788,7 +788,7 @@ function taskDetailText(record, task) {
   switch (task.type) {
     case "update_portal": {
       const bits = [];
-      if (record.simChange && record.newSimNo) bits.push(`SIM -> ${record.newSimNo}`);
+      if (record.simChange && record.newSimNo) bits.push(`SIM -> ${resolvePrimarySim(record.newSimNo)}`);
       if (record.deviceChange && record.newImei) bits.push(`IMEI -> ${record.newImei}`);
       return bits.join(" | ") || "-";
     }
@@ -3007,6 +3007,7 @@ function exportRepairsToExcel() {
     "Old IMEI": r.oldImei || "",
     "Old SIM": r.oldSimNo || "",
     "SIM Changed": r.simChange ? "Yes" : "",
+    "New SIM (Primary)": r.newSimNo ? (resolvePrimarySim(r.newSimNo) !== r.newSimNo ? resolvePrimarySim(r.newSimNo) : "") : "",
     "New SIM (ICCID)": r.newSimNo || "",
     "Device Changed": r.deviceChange ? "Yes" : "",
     "New IMEI": r.newImei || "",
@@ -3484,15 +3485,26 @@ function getCurrentImei(inst) {
   return active?.value || inst.imeiHistory.at(-1)?.value || "";
 }
 
+/* v3.9.44 — Field workers (Akash & Akash-like users) must NEVER see Primary numbers. */
+function canSeePrimary() {
+  try { return !isFieldWorker(currentUser); } catch (e) { return true; }
+}
+
 function getCurrentSim(inst) {
-  const active = [...inst.simHistory].reverse().find((s) => s.active);
-  const val = active?.value || inst.simHistory.at(-1)?.value || "";
+  const active = [...inst.simHistory].reverse().find((s) => s.active) || inst.simHistory.at(-1);
+  const val = active?.value || "";
   // Defensive: simHistory.value should ONLY hold a Primary number (mobile no).
-  // If old data has an ICCID here (bug from v3.6.7 and earlier), don't return it
-  // as "current primary SIM" — return empty so it shows as "Missing" instead of
-  // polluting the Primary column of the unified SIM database.
-  if (val && isLikelyIccid(val)) return "";
-  return val;
+  if (val && !isLikelyIccid(val)) return val;
+  // v3.9.43 — Primary not stored on the installation → look it up live from the
+  // SIM database using the secondary (ICCID). Every admin screen showing a
+  // Primary column picks it up automatically once the DB list is uploaded.
+  const sec = (val && isLikelyIccid(val) ? val : "") || active?.secondaryValue || inst.secondarySim || "";
+  if (sec) {
+    const k = String(sec).trim().toLowerCase();
+    const hit = (sims || []).find((x) => (x.secondaryNumber || "").trim().toLowerCase() === k);
+    if (hit && hit.primaryNumber) return hit.primaryNumber;
+  }
+  return "";
 }
 
 function findInstallationByImei(imei) {
@@ -3535,7 +3547,7 @@ function simHistoryCell(inst) {
 function workLabels(record) {
   const parts = [];
   if (record.wiringConnection) parts.push("Wiring connection");
-  if (record.simChange) parts.push(`SIM change → ${record.newSimNo}`);
+  if (record.simChange) { const _p = canSeePrimary() ? resolvePrimarySim(record.newSimNo) : record.newSimNo; parts.push(`SIM change → ${_p && _p !== record.newSimNo ? _p : record.newSimNo}`); }
   if (record.deviceChange) parts.push(`Device change → ${record.newImei}`);
   if (record.sensorOutForRepair) parts.push("Sensor out for repair");
   if (record.sensorChanged) parts.push("Sensor changed");
@@ -3999,7 +4011,7 @@ function renderAkashHome() {
                 vehicle: inst.vehicleNo,
                 imei: getCurrentImei(inst),
                 model: inst.gpsModel,
-                sim: inst.simIccid || (inst.iccidHistory?.find?.((h) => h.active)?.value || ""),
+                sim: inst.secondarySim || ([...(inst.simHistory || [])].reverse().find((h) => h.active)?.secondaryValue) || "",
                 mac: inst.macId,
                 sensor: inst.sensorNo,
                 calibrationFiles: Array.isArray(inst.calibrationFiles) ? inst.calibrationFiles : [],
@@ -4279,7 +4291,7 @@ function openAkashEditInstallation(installId) {
         </div>
         <small class="field-hint" id="aiSimHint"></small>
       </div>
-      <div class="field">
+      <div class="field" ${canSeePrimary() ? "" : 'style="display:none;"'}>
         <label for="aiPrimarySim">Primary No (Mobile)</label>
         <input type="text" id="aiPrimarySim" value="${escapeHtml(curPrimary)}" inputmode="numeric" autocomplete="off" class="mono" />
       </div>
@@ -5042,7 +5054,7 @@ function renderInstallForm() {
               <button type="button" class="scan-btn" id="scanSim" aria-label="Scan SIM ICCID barcode">📷</button>
               <div class="autocomplete-dropdown" id="instSimDropdown"></div>
             </div>
-            <p class="hint" id="instSimHint">Wahi number daalo jo SIM card pe printed hai (long 20-digit number). Primary number admin ke SIM database se automatic link ho jaayega.</p>
+            <p class="hint" id="instSimHint">Wahi number daalo jo SIM card pe printed hai (long 20-digit number). SIM automatic link ho jaayegi.</p>
           </div>
           <div class="field field-mac" id="fieldMac">
             <label for="instMac">MAC ID <span class="required">*</span></label>
@@ -5347,7 +5359,7 @@ function renderInstallForm() {
     for (const s of simDbMatches) {
       const sec = s.secondaryNumber || "";
       const pri = s.primaryNumber || "";
-      const display = sec || pri;
+      const display = sec || (canSeePrimary() ? pri : "");
       if (!display) continue;
       if (allRows.some((r) => r.includes(`data-value="${escapeHtml(display)}"`))) continue;
       const idx = display.toLowerCase().lastIndexOf(q);
@@ -5358,7 +5370,7 @@ function renderInstallForm() {
         <div class="autocomplete-item" data-value="${escapeHtml(display)}" data-name="SIM DB">
           <div class="ac-main">
             <span class="ac-value mono">${before}<strong>${match}</strong>${after}</span>
-            <span class="ac-name">${pri ? `Primary: ${escapeHtml(pri)}` : "SIM Database"}</span>
+            <span class="ac-name">${pri && canSeePrimary() ? `Primary: ${escapeHtml(pri)}` : "SIM Database"}</span>
           </div>
           <div class="ac-meta">📝 DB</div>
         </div>
@@ -5394,7 +5406,7 @@ function renderInstallForm() {
     showSimSuggestions(v);
 
     if (!v) {
-      h.textContent = "Wahi number daalo jo SIM card pe printed hai (long 20-digit number). Primary number admin ke SIM database se automatic link ho jaayega.";
+      h.textContent = "Wahi number daalo jo SIM card pe printed hai (long 20-digit number). SIM automatic link ho jaayegi.";
       h.className = "hint";
       return;
     }
@@ -5404,12 +5416,16 @@ function renderInstallForm() {
     const simStock = stockMatched.find((it) => categoryKind(it.category) === "sim");
 
     if (sim && sim.primaryNumber) {
-      let msg = `✓ SIM matched in database — Primary: <strong>${escapeHtml(sim.primaryNumber)}</strong>`;
+      let msg = canSeePrimary()
+        ? `✓ SIM matched in database — Primary: <strong>${escapeHtml(sim.primaryNumber)}</strong>`
+        : `✓ SIM matched in database`;
       if (simStock) msg += ` · Stock: ${escapeHtml(simStock.name)}`;
       h.innerHTML = msg;
       h.className = "hint hint-ok";
     } else if (sim && !sim.primaryNumber) {
-      let msg = "⚠️ ICCID is in SIM database but primary not yet known — admin will fill it in Repair Progress.";
+      let msg = canSeePrimary()
+        ? "⚠️ ICCID is in SIM database but primary not yet known — admin will fill it in Repair Progress."
+        : "✓ SIM found in database";
       if (simStock) msg += ` · Found in Stock: ${escapeHtml(simStock.name)}`;
       h.innerHTML = msg;
       h.className = "hint hint-warn";
@@ -5417,7 +5433,9 @@ function renderInstallForm() {
       h.innerHTML = `✓ Found in Stock database — <strong>${escapeHtml(simStock.name)}</strong>. Will auto-link on save.`;
       h.className = "hint hint-ok";
     } else {
-      h.textContent = "ℹ️ New ICCID — will be auto-added to SIM database. Admin can fill the primary number later.";
+      h.textContent = canSeePrimary()
+        ? "ℹ️ New ICCID — will be auto-added to SIM database. Admin can fill the primary number later."
+        : "ℹ️ New ICCID — will be auto-added to SIM database.";
       h.className = "hint hint-info";
     }
   });
@@ -5735,7 +5753,9 @@ function renderRepairForm() {
     if (inst) {
       imeiInput.value = getCurrentImei(inst);
       vehicleInput.value = inst.vehicleNo;
-      hint.textContent = `Found: ${inst.gpsModel} | Current SIM: ${getCurrentSim(inst)}`;
+      hint.textContent = canSeePrimary()
+        ? `Found: ${inst.gpsModel} | Current SIM: ${getCurrentSim(inst)}`
+        : `Found: ${inst.gpsModel}`;
       hint.classList.add("hint-ok");
       imeiInput.classList.remove("invalid");
       vehicleInput.classList.remove("invalid");
@@ -5839,7 +5859,7 @@ function renderRepairForm() {
         <div class="autocomplete-item" data-value="${escapeHtml(sec)}" data-name="SIM DB">
           <div class="ac-main">
             <span class="ac-value mono">${before}<strong>${match}</strong>${after}</span>
-            <span class="ac-name">${s.primaryNumber ? `Primary: ${escapeHtml(s.primaryNumber)}` : "SIM Database"}</span>
+            <span class="ac-name">${s.primaryNumber && canSeePrimary() ? `Primary: ${escapeHtml(s.primaryNumber)}` : "SIM Database"}</span>
           </div>
           <div class="ac-meta">📝 DB</div>
         </div>
@@ -5928,19 +5948,21 @@ function renderRepairForm() {
     const simStock = stockMatched.find((it) => categoryKind(it.category) === "sim");
 
     if (simStock && sim && sim.primaryNumber) {
-      h.innerHTML = `✓ Found in <strong>Stock</strong> (${escapeHtml(simStock.name)}) + <strong>SIM DB</strong> — Primary: ${escapeHtml(sim.primaryNumber)}`;
+      h.innerHTML = `✓ Found in <strong>Stock</strong> (${escapeHtml(simStock.name)}) + <strong>SIM DB</strong>${canSeePrimary() ? ` — Primary: ${escapeHtml(sim.primaryNumber)}` : ""}`;
       h.className = "hint hint-ok";
     } else if (simStock) {
       h.innerHTML = `✓ Found in <strong>Stock</strong>: ${escapeHtml(simStock.name)}. Will auto-link on save.`;
       h.className = "hint hint-ok";
     } else if (sim && sim.primaryNumber) {
-      h.innerHTML = `✓ SIM matched in database — Primary: <strong>${escapeHtml(sim.primaryNumber)}</strong>`;
+      h.innerHTML = canSeePrimary()
+        ? `✓ SIM matched in database — Primary: <strong>${escapeHtml(sim.primaryNumber)}</strong>`
+        : `✓ SIM matched in database`;
       h.className = "hint hint-ok";
     } else if (sim && !sim.primaryNumber) {
-      h.textContent = "⚠️ ICCID known but primary number pending — admin will fill.";
+      h.textContent = canSeePrimary() ? "⚠️ ICCID known but primary number pending — admin will fill." : "✓ SIM found in database";
       h.className = "hint hint-warn";
     } else {
-      h.textContent = "ℹ️ New ICCID — will auto-add to SIM database. Admin will fill primary later.";
+      h.textContent = canSeePrimary() ? "ℹ️ New ICCID — will auto-add to SIM database. Admin will fill primary later." : "ℹ️ New ICCID — will auto-add to SIM database.";
       h.className = "hint hint-info";
     }
   });
@@ -9649,6 +9671,8 @@ function renderSimDb() {
           </div>
           <div class="bulk-actions">
             <button type="button" class="btn btn-primary btn-sm" id="addSimBtn">+ Add Manual</button>
+            <button type="button" class="btn btn-outline btn-sm" id="simDbSampleBtn" title="Sample Excel: Secondary (ICCID) + Primary (Mobile)">↓ Sample file</button>
+            <button type="button" class="btn btn-primary btn-sm" id="simDbUploadBtn" title="Upload filled list (xlsx / xls / csv / ods)">↑ Upload list</button>
             <button type="button" class="btn btn-outline btn-sm" id="exportUnifiedSimsBtn">↓ Export Excel</button>
           </div>
         </div>
@@ -9742,6 +9766,8 @@ function renderSimDb() {
     render();
   });
   document.getElementById("addSimBtn")?.addEventListener("click", () => openSimEditor(null));
+  document.getElementById("simDbSampleBtn")?.addEventListener("click", downloadSimDbSample);
+  document.getElementById("simDbUploadBtn")?.addEventListener("click", pickSimDbUploadFile);
   document.getElementById("exportUnifiedSimsBtn")?.addEventListener("click", () => exportUnifiedSimsToExcel(filtered));
   document.getElementById("bulkSwapBtn")?.addEventListener("click", () => openBulkSwapModal());
   document.getElementById("reviewSwapsBtn")?.addEventListener("click", () => {
@@ -10232,6 +10258,204 @@ async function applySwap(entry) {
   if (!didAnyUpdate) {
     throw new Error(`Nothing to swap — entry has no valid source. Primary=${entry.primary}, Secondary=${entry.secondary}, sources=${(entry.sources || []).join(",")}`);
   }
+}
+
+/* ============================================================
+   v3.9.43 — SIM DATABASE: sample file + bulk upload (Secondary <-> Primary)
+   ============================================================ */
+function cleanSimCell(v) {
+  let x = String(v ?? "").trim().replace(/^['"`]+|['"`]+$/g, "").replace(/[\s ]/g, "");
+  x = x.replace(/\.0+$/, "");
+  return x;
+}
+function isSciNotation(x) { return /^\d+(\.\d+)?e[+-]?\d+$/i.test(x); }
+
+function downloadSimDbSample() {
+  if (typeof XLSX === "undefined") { showToast("Excel library not loaded. Refresh and try again.", true); return; }
+  const aoa = [
+    ["Secondary (ICCID)", "Primary (Mobile No)", "Notes (optional)"],
+    ["89911025034034099991", "5753201229991", "EXAMPLE - is row ko delete karke apna data daalo"],
+    ["89911025034034099992", "5753201229992", "EXAMPLE"],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  // Force TEXT so Excel never turns 20-digit ICCIDs into 8.99E+19
+  Object.keys(ws).forEach((k) => { if (k[0] !== "!" && ws[k]) { ws[k].t = "s"; ws[k].z = "@"; } });
+  ws["!cols"] = [{ wch: 26 }, { wch: 22 }, { wch: 42 }];
+  const help = XLSX.utils.aoa_to_sheet([
+    ["How to fill"],
+    ["1. Column A = Secondary (ICCID) - SIM card par printed lamba number (89...)"],
+    ["2. Column B = Primary (Mobile No) - SIM ka mobile / M2M number"],
+    ["3. Dono columns TEXT format me rakho (number format me Excel 8.99E+19 bana deta hai)"],
+    ["4. Example rows delete karke apni list daalo, phir SIM Database page par 'Upload list' dabao"],
+    ["5. Jo ICCID pehle se database me hai uska primary update hoga, naye ICCID add honge"],
+  ]);
+  help["!cols"] = [{ wch: 95 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "SIM Database");
+  XLSX.utils.book_append_sheet(wb, help, "Instructions");
+  XLSX.writeFile(wb, "sim-database-sample.xlsx");
+  showToast("Sample file downloaded.");
+}
+
+function pickSimDbUploadFile() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".xlsx,.xls,.csv,.ods";
+  input.style.display = "none";
+  document.body.appendChild(input);
+  input.addEventListener("change", async () => {
+    const f = input.files && input.files[0];
+    input.remove();
+    if (!f) return;
+    try {
+      const plan = await buildSimDbUploadPlan(f);
+      openSimDbUploadModal(plan, f.name);
+    } catch (e) {
+      showToast(e.message || "File read nahi ho payi.", true);
+    }
+  });
+  input.click();
+}
+
+async function buildSimDbUploadPlan(file) {
+  if (typeof XLSX === "undefined") throw new Error("Excel library not loaded. Refresh and try again.");
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: "array", raw: true });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  if (!sheet) throw new Error("File khaali hai.");
+  const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+  if (!grid.length) throw new Error("File khaali hai.");
+
+  // Find columns by header name; fall back to first 3 columns.
+  const head = (grid[0] || []).map((h) => String(h).toLowerCase());
+  let cSec = head.findIndex((h) => /secondary|iccid/.test(h));
+  let cPri = head.findIndex((h) => /primary|mobile|msisdn/.test(h));
+  let cNote = head.findIndex((h) => /note/.test(h));
+  let start = 1;
+  if (cSec < 0 || cPri < 0) {
+    cSec = 0; cPri = 1; cNote = 2;
+    start = /\d{6,}/.test(String((grid[0] || []).join(""))) ? 0 : 1;
+  }
+
+  const existingBySec = new Map();
+  const existingByPri = new Map();
+  for (const s of sims) {
+    if (s.secondaryNumber) existingBySec.set(s.secondaryNumber.trim().toLowerCase(), s);
+    if (s.primaryNumber) existingByPri.set(s.primaryNumber.trim().toLowerCase(), s);
+  }
+  const plan = { add: [], update: [], same: [], invalid: [], conflict: [], total: 0 };
+  const seenSec = new Set();
+  const seenPri = new Map();
+  for (let r = start; r < grid.length; r++) {
+    const row = grid[r] || [];
+    let sec = cleanSimCell(row[cSec]);
+    let pri = cleanSimCell(row[cPri]);
+    const note = cNote >= 0 ? String(row[cNote] ?? "").trim() : "";
+    if (!sec && !pri) continue;
+    plan.total++;
+    const rowNo = r + 1;
+    if (/^example/i.test(note)) { plan.invalid.push({ rowNo, sec, pri, why: "Example row (skip)" }); continue; }
+    // Auto-fix swapped columns: ICCIDs start with 89 and are long.
+    if (sec && pri && !isLikelyIccid(sec) && isLikelyIccid(pri)) { const t = sec; sec = pri; pri = t; }
+    if (isSciNotation(sec) || isSciNotation(pri)) { plan.invalid.push({ rowNo, sec, pri, why: "Scientific notation (8.99E+19) - column ko Text banao" }); continue; }
+    if (!sec) { plan.invalid.push({ rowNo, sec, pri, why: "Secondary (ICCID) missing" }); continue; }
+    if (!pri) { plan.invalid.push({ rowNo, sec, pri, why: "Primary missing" }); continue; }
+    if (!/^\d+$/.test(sec) || !/^\d+$/.test(pri)) { plan.invalid.push({ rowNo, sec, pri, why: "Sirf digits hone chahiye" }); continue; }
+    if (sec.length < 15) { plan.invalid.push({ rowNo, sec, pri, why: "ICCID bahut chhota (full number chahiye)" }); continue; }
+    if (pri.length < 7) { plan.invalid.push({ rowNo, sec, pri, why: "Primary bahut chhota" }); continue; }
+    const kS = sec.toLowerCase();
+    const kP = pri.toLowerCase();
+    if (seenSec.has(kS)) { plan.invalid.push({ rowNo, sec, pri, why: "File me ICCID duplicate" }); continue; }
+    if (seenPri.has(kP) && seenPri.get(kP) !== kS) { plan.conflict.push({ rowNo, sec, pri, why: "Primary file me doosre ICCID ke saath bhi hai" }); continue; }
+    const ex = existingBySec.get(kS);
+    const priOwner = existingByPri.get(kP);
+    if (priOwner && (priOwner.secondaryNumber || "").trim().toLowerCase() !== kS) {
+      plan.conflict.push({ rowNo, sec, pri, why: `Primary pehle se ICCID ...${String(priOwner.secondaryNumber).slice(-6)} ke saath hai` });
+      continue;
+    }
+    seenSec.add(kS);
+    seenPri.set(kP, kS);
+    const item = { rowNo, sec, pri, note };
+    if (!ex) plan.add.push(item);
+    else if ((ex.primaryNumber || "").trim().toLowerCase() === kP) plan.same.push(item);
+    else plan.update.push({ ...item, old: ex.primaryNumber || "" });
+  }
+  if (!plan.total) throw new Error("Koi data row nahi mili. Sample file ka format use karo.");
+  return plan;
+}
+
+function openSimDbUploadModal(plan, fileName) {
+  const tail = (v) => (String(v).length > 8 ? "..." + String(v).slice(-8) : v);
+  const li = (list, kind, max = 6) =>
+    list.slice(0, max).map((x) =>
+      `<div style="font-size:0.78rem; padding:2px 0;" class="mono">${
+        kind === "upd"
+          ? `${escapeHtml(tail(x.sec))}: <s style="color:#b91c1c">${escapeHtml(x.old || "-")}</s> -> <b style="color:#15803d">${escapeHtml(x.pri)}</b>`
+          : `${escapeHtml(tail(x.sec))} -> ${escapeHtml(x.pri)}`
+      }${x.why ? ` <span style="color:#b45309">(${escapeHtml(x.why)})</span>` : ""}</div>`
+    ).join("") +
+    (list.length > max ? `<div style="font-size:0.75rem;color:#64748b;">... +${list.length - max} more</div>` : "");
+  const box = (label, n, color, body) =>
+    n ? `<div style="border:1px solid #e2e8f0; border-left:4px solid ${color}; border-radius:8px; padding:8px 10px; margin-bottom:8px;"><strong>${label}: ${n}</strong>${body || ""}</div>` : "";
+  const applyCount = plan.add.length + plan.update.length;
+  showModal(`
+    <div class="modal-icon">📶</div>
+    <h3>SIM database upload</h3>
+    <p class="modal-desc"><strong>${escapeHtml(fileName)}</strong> - ${plan.total} rows padhi gayi.</p>
+    <div style="max-height:46vh; overflow:auto; margin-bottom:0.6rem;">
+      ${box("🆕 Naye SIM add honge", plan.add.length, "#22c55e", li(plan.add, "add"))}
+      ${box("✏️ Primary update hoga", plan.update.length, "#f59e0b", li(plan.update, "upd"))}
+      ${box("✓ Pehle se same (no change)", plan.same.length, "#94a3b8", "")}
+      ${box("⚠️ Conflict (skip)", plan.conflict.length, "#ef4444", li(plan.conflict, "bad"))}
+      ${box("❌ Invalid rows (skip)", plan.invalid.length, "#ef4444", li(plan.invalid, "bad"))}
+    </div>
+    <p style="font-size:0.82rem; color:#475569;">Upload ke baad purani installations jinka primary khaali tha wo bhi automatic fill ho jayengi.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary modal-close">Cancel</button>
+      <button type="button" class="btn btn-primary modal-confirm" ${applyCount ? "" : "disabled"}>✓ Apply ${applyCount} changes</button>
+    </div>
+  `, async () => { await applySimDbUploadPlan(plan); });
+}
+
+async function applySimDbUploadPlan(plan) {
+  const rows = [...plan.add, ...plan.update].map((x) => ({
+    primaryNumber: x.pri, secondaryNumber: x.sec, notes: x.note || undefined,
+  }));
+  showToast(`⏳ ${rows.length} SIM save ho rahi hain...`);
+  const res = await bulkUpsertSims(rows);
+  await refreshAllData();
+
+  // Backfill installations whose primary was never stored (value empty / ICCID)
+  let backfilled = 0;
+  for (const inst of loadInstallations()) {
+    const hist = inst.simHistory || [];
+    const target = [...hist].reverse().find((h) => h.active) || hist[hist.length - 1];
+    if (!target) continue;
+    const sec = (isLikelyIccid(target.value || "") ? target.value : "") || target.secondaryValue || inst.secondarySim || "";
+    if (!sec) continue;
+    const hit = sims.find((x) => (x.secondaryNumber || "").trim().toLowerCase() === sec.trim().toLowerCase());
+    if (!hit || !hit.primaryNumber) continue;
+    const needsValue = !target.value || isLikelyIccid(target.value);
+    const t = inst.tasks && inst.tasks.update_sim_primary;
+    const needsTask = t && !t.completedAt;
+    if (!needsValue && !needsTask) continue;
+    const newHist = hist.map((h) => (h === target
+      ? { ...h, value: needsValue ? hit.primaryNumber : h.value, secondaryValue: h.secondaryValue || sec }
+      : h));
+    const newTasks = { ...(inst.tasks || {}) };
+    if (needsTask) newTasks.update_sim_primary = { ...t, completedAt: new Date().toISOString(), completedBy: "sim-db-upload" };
+    try {
+      await updateInstallation({ ...inst, simHistory: newHist, tasks: newTasks });
+      backfilled++;
+    } catch (e) { console.warn("Backfill failed for", inst.vehicleNo, e); }
+  }
+  if (backfilled) await refreshAllData();
+  render();
+  const bad = res.failed.length;
+  showToast(
+    `✓ ${res.ok} SIM saved${backfilled ? ` · ${backfilled} installations me primary fill` : ""}${bad ? ` · ❌ ${bad} failed (${res.failed[0].message.slice(0, 60)})` : ""}`,
+    bad > 0
+  );
 }
 
 function exportUnifiedSimsToExcel(list) {
