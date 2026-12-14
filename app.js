@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.47";
+const APP_VERSION = "3.9.49";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -97,6 +97,7 @@ let showCompleted = false;
 let timelineQuery = "";
 let simDbQuery = "";
 let simSourceFilter = "all"; // all | installed | stock | manual
+let notMySimOnly = false; // v3.9.49 — Installations: show only "Not my SIM"
 let simCompletenessFilter = "all"; // all | needs_primary | needs_secondary | complete
 let stockQuery = "";
 let stockCategoryFilter = "all";
@@ -3530,6 +3531,22 @@ function getCurrentSecondary(inst) {
   return "";
 }
 
+/* v3.9.46 — "Not my SIM": a SIM installed in a vehicle but absent from the SIM
+   database (neither as secondary nor primary). Not applied to FMC/FMB devices. */
+const NOT_MY_SIM_EXEMPT_MODEL = /^\s*fm[bc]/i;
+function isForeignSim(inst) {
+  try {
+    if (!inst || NOT_MY_SIM_EXEMPT_MODEL.test(inst.gpsModel || "")) return false;
+    const active = [...(inst.simHistory || [])].reverse().find((s) => s.active) || (inst.simHistory || []).at(-1);
+    const cand = [inst.secondarySim, active?.secondaryValue, active?.value]
+      .map((x) => String(x || "").trim().toLowerCase()).filter(Boolean);
+    if (!cand.length) return false;
+    return !cand.some((c) => (sims || []).some((x) =>
+      (x.secondaryNumber || "").trim().toLowerCase() === c || (x.primaryNumber || "").trim().toLowerCase() === c));
+  } catch (e) { return false; }
+}
+const NOT_MY_SIM_BADGE = `<span class="badge badge-danger not-my-sim" title="SIM database me nahi hai">🚫 Not my SIM</span>`;
+
 function findInstallationByImei(imei) {
   const q = imei.trim().toLowerCase();
   if (!q) return null;
@@ -3927,6 +3944,7 @@ function renderAkashDeleted() {
                     <div class="tk-flow-label">SIM</div>
                   </div>
                 </div>
+                ${entry.foreignSim ? `<div class="tk-reason" style="background:#fee2e2; color:#991b1b; border-color:#ef4444;">🚫 Not my SIM</div>` : ""}
                 <div class="tk-stats">
                   ${entry.mac ? `<div class="tk-stat"><span class="tk-stat-icon">🔗</span><span class="tk-stat-label">MAC:</span><span class="tk-stat-value mono">${escapeHtml(entry.mac)}</span></div>` : ""}
                   ${entry.sensor ? `<div class="tk-stat"><span class="tk-stat-icon">📊</span><span class="tk-stat-label">Sensor:</span><span class="tk-stat-value mono">${escapeHtml(entry.sensor)}</span></div>` : ""}
@@ -4035,6 +4053,7 @@ function renderAkashHome() {
                 imei: getCurrentImei(inst),
                 model: inst.gpsModel,
                 sim: getCurrentSecondary(inst),
+                foreignSim: isForeignSim(inst),
                 mac: inst.macId,
                 sensor: inst.sensorNo,
                 calibrationFiles: Array.isArray(inst.calibrationFiles) ? inst.calibrationFiles : [],
@@ -4145,6 +4164,7 @@ function renderAkashHome() {
                       </div>
                       ${showMacSensor ? `
                         <div class="tk-divider"></div>
+                        ${entry.foreignSim ? `<div class="tk-reason" style="background:#fee2e2; color:#991b1b; border-color:#ef4444;">🚫 Not my SIM</div>` : ""}
                         <div class="tk-stats">
                           ${entry.mac ? `
                             <div class="tk-stat">
@@ -8652,6 +8672,9 @@ function renderInstallationsPage() {
     return tokens.every((t) => hay.includes(t));
   });
 
+  const notMySimCount = allInstalls.filter(isForeignSim).length;
+  if (notMySimOnly) filtered = filtered.filter(isForeignSim);
+
   // Column-header sort
   filtered = sortRows(filtered, "installs", {
     imei: (i) => getCurrentImei(i),
@@ -8703,6 +8726,7 @@ function renderInstallationsPage() {
         </div>
         <div class="list-tools admin-search">
           <input type="search" id="adminSearch" placeholder="Search vehicle, IMEI, SIM, MAC..." value="${escapeHtml(searchQuery)}" />
+          <button type="button" class="filter-chip ${notMySimOnly ? "active" : ""}" id="notMySimChip" style="margin-top:8px;">🚫 Not my SIM (${notMySimCount})</button>
         </div>
         <div class="bulk-panel">
           <div>
@@ -8763,7 +8787,7 @@ function renderInstallationsPage() {
                   <td class="mono">${escapeHtml(currentImei)}</td>
                   <td>${escapeHtml(i.gpsModel)}</td>
                   <td><strong>${escapeHtml(i.vehicleNo)}</strong></td>
-                  <td class="mono">${escapeHtml(secondary || "—")}</td>
+                  <td class="mono">${escapeHtml(secondary || "—")} ${isForeignSim(i) ? NOT_MY_SIM_BADGE : ""}</td>
                   <td class="mono">${escapeHtml(resolvedPrimary || "—")} ${pendingPill}</td>
                   <td class="mono">${escapeHtml(i.sensorNo || "—")} ${calibIndicator}</td>
                   <td class="mono">${escapeHtml(i.macId || "—")}</td>
@@ -8864,6 +8888,7 @@ function renderInstallationsPage() {
                           ⚠️ Calibration file pending
                         </div>
                       ` : "")}
+                      ${isForeignSim(i) ? `<div class="tk-reason" style="background:#fee2e2; color:#991b1b; border-color:#ef4444;">🚫 Not my SIM — SIM database me nahi hai</div>` : ""}
                       ${looksIccid ? `<div class="tk-reason" style="background: #fef3c7; color: #92400e; border-color: #f59e0b;">⏳ Primary number pending — set via Repair Progress</div>` : ""}
                       <div class="tk-footer">
                         <div class="tk-footer-row">
@@ -8900,6 +8925,10 @@ function renderInstallationsPage() {
   bindPendingTaskHandlers();
   document.getElementById("adminSearch")?.addEventListener("input", (e) => {
     searchQuery = e.target.value;
+    render();
+  });
+  document.getElementById("notMySimChip")?.addEventListener("click", () => {
+    notMySimOnly = !notMySimOnly;
     render();
   });
   document.getElementById("downloadSample")?.addEventListener("click", downloadInstallationSample);
