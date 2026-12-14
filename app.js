@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.49";
+const APP_VERSION = "3.9.50";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -4009,6 +4009,20 @@ function renderAkashHome() {
           </button>
         </div>
       </section>
+      <section class="card" id="akashFindCard">
+        <h2>🔎 Find entry to edit</h2>
+        <p class="section-subtitle">Kisi bhi installation ko IMEI, vehicle no ya SIM no se dhoondo aur edit karo.</p>
+        <div class="field-row" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+          <select id="akashFindBy" style="flex:0 0 auto; min-width:120px;">
+            <option value="all">All</option>
+            <option value="imei">IMEI</option>
+            <option value="vehicle">Vehicle No</option>
+            <option value="sim">SIM No</option>
+          </select>
+          <input type="search" id="akashFindQ" placeholder="Type 3+ characters..." autocomplete="off" style="flex:1 1 180px;" />
+        </div>
+        <div id="akashFindResults" style="margin-top:10px;"></div>
+      </section>
       <section class="card">
         <div class="section-heading">
           <div>
@@ -4281,6 +4295,49 @@ function renderAkashHome() {
     await refreshAllData();
     setView("akash-home");
   });
+  // v3.9.50 — search any installation (IMEI / Vehicle / SIM) and open edit
+  (function () {
+    const qEl = document.getElementById("akashFindQ");
+    const byEl = document.getElementById("akashFindBy");
+    const out = document.getElementById("akashFindResults");
+    if (!qEl || !byEl || !out) return;
+    const lc = (x) => String(x || "").toLowerCase();
+    const run = () => {
+      const q = lc(qEl.value.trim());
+      const by = byEl.value;
+      if (q.length < 3) {
+        out.innerHTML = q ? `<p class="hint">Kam se kam 3 characters likho.</p>` : "";
+        return;
+      }
+      const hits = loadInstallations().filter((inst) => {
+        const imeis = (inst.imeiHistory || []).map((h) => lc(h.value));
+        const sims = [lc(inst.secondarySim), ...(inst.simHistory || []).map((h) => lc(h.secondaryValue)), lc(getCurrentSecondary(inst))];
+        const veh = lc(inst.vehicleNo);
+        const inI = imeis.some((v) => v.includes(q));
+        const inV = veh.includes(q);
+        const inS = sims.some((v) => v && v.includes(q));
+        return by === "imei" ? inI : by === "vehicle" ? inV : by === "sim" ? inS : (inI || inV || inS);
+      }).slice(0, 15);
+      out.innerHTML = hits.length
+        ? hits.map((inst) => `
+            <div class="tk-card" style="margin-bottom:8px; padding:10px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div style="min-width:0;">
+                  <strong>${escapeHtml(inst.vehicleNo)}</strong>
+                  ${isForeignSim(inst) ? NOT_MY_SIM_BADGE : ""}
+                  <div class="mono" style="font-size:0.8rem; color:#64748b;">IMEI: ${escapeHtml(getCurrentImei(inst) || "—")}</div>
+                  <div class="mono" style="font-size:0.8rem; color:#64748b;">SIM: ${escapeHtml(getCurrentSecondary(inst) || "—")}</div>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm akash-find-edit" data-id="${escapeHtml(inst.id)}">✎ Edit</button>
+              </div>
+            </div>`).join("")
+        : `<p class="hint">Kuch nahi mila.</p>`;
+      out.querySelectorAll(".akash-find-edit").forEach((b) =>
+        b.addEventListener("click", () => openAkashEditInstallation(b.dataset.id)));
+    };
+    qEl.addEventListener("input", run);
+    byEl.addEventListener("change", run);
+  })();
   app.querySelectorAll(".akash-edit").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (btn.dataset.kind === "install") openAkashEditInstallation(btn.dataset.id);
