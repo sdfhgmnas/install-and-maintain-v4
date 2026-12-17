@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.50";
+const APP_VERSION = "3.9.53";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -4226,6 +4226,7 @@ function renderAkashHome() {
                         </div>
                       </div>
                       <div class="tk-actions">
+                        <button type="button" class="btn btn-outline btn-sm akash-calib-up" data-id="${escapeHtml(entry.id)}" title="Calibration file upload: CSV / Excel / PDF / photo">📎 Calibration ⬆</button>
                         <button type="button" class="btn btn-outline btn-sm akash-edit" data-kind="install" data-id="${escapeHtml(entry.id)}">✎ Edit</button>
                         <button type="button" class="btn btn-danger btn-sm akash-delete" data-kind="install" data-id="${escapeHtml(entry.id)}">🗑 Delete</button>
                       </div>
@@ -4338,6 +4339,9 @@ function renderAkashHome() {
     qEl.addEventListener("input", run);
     byEl.addEventListener("change", run);
   })();
+  app.querySelectorAll(".akash-calib-up").forEach((btn) => {
+    btn.addEventListener("click", () => quickUploadCalibration(btn.dataset.id));
+  });
   app.querySelectorAll(".akash-edit").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (btn.dataset.kind === "install") openAkashEditInstallation(btn.dataset.id);
@@ -7720,6 +7724,7 @@ function openVehicleTimelineModal(installationId) {
             <button type="button" class="btn btn-outline btn-sm calib-raw-btn" data-id="${inst.id}" title="Download original files as-is (no conversion)">
               📥 Download raw
             </button>
+            ${(!isFieldWorker(currentUser) && calibFiles.some((f) => ["csv","xls","xlsx","ods"].includes(calibFileExt(f)))) ? `<button type="button" class="btn btn-secondary btn-sm calib-sensor-btn" data-id="${inst.id}" title="CSV (mV, litre) → .xls with Fuel Liter / Voltage columns">📥 Sensor format (.xls)</button>` : ""}
             <button type="button" class="btn btn-primary btn-sm calib-combine-btn" data-id="${inst.id}" title="Merge all PDF/Excel/ODS into one Excel; images stay as images">
               📥 ${hasAnyDoc ? "Download combined" : "Download all as ZIP"}
             </button>
@@ -7768,6 +7773,13 @@ function openVehicleTimelineModal(installationId) {
       const hasDoc = files2.some((f) => !calibIsImage(f));
       btn.textContent = `📥 ${hasDoc ? "Download combined" : "Download all as ZIP"}`;
     });
+  });
+  modal.querySelector(".calib-sensor-btn")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    const txt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Converting…";
+    downloadSensorFormatCalibration(btn.dataset.id).finally(() => { btn.disabled = false; btn.textContent = txt; });
   });
   // v3.9.24 — Raw download button
   modal.querySelector(".calib-raw-btn")?.addEventListener("click", (e) => {
@@ -8835,7 +8847,7 @@ function renderInstallationsPage() {
                         // v3.9.23 — If files exist, make it a 1-click download combined
                         const calibCount = (i.calibrationFiles || []).length;
                         const calibIndicator = calibCount > 0
-                          ? `<button type="button" class="badge badge-ok calib-quick-dl" data-id="${i.id}" title="Download combined (PDF/Excel/ODS merged into one Excel + images)" style="cursor:pointer; border:none;">📎 ${calibCount} ⬇</button>`
+                          ? `<button type="button" class="badge badge-ok calib-quick-dl" data-id="${i.id}" title="Download combined (PDF/Excel/ODS merged into one Excel + images)" style="cursor:pointer; border:none;">📎 ${calibCount} ⬇</button>${(!isFieldWorker(currentUser) && (i.calibrationFiles || []).some((f) => ["csv","xls","xlsx","ods"].includes(calibFileExt(f)))) ? ` <button type="button" class="badge badge-ok calib-quick-xls" data-id="${i.id}" title="Sensor format .xls (Fuel Liter / Voltage)" style="cursor:pointer; border:none;">XLS ⬇</button>` : ""}`
                           : installationNeedsCalibration(i)
                           ? `<button type="button" class="badge badge-warn calib-quick-up" data-id="${i.id}" title="Sensor + MAC configured but no calibration uploaded — tap to upload" style="cursor:pointer; border:none;">📎 pending ⬆</button>`
                           : "";
@@ -9029,6 +9041,17 @@ function renderInstallationsPage() {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       quickUploadCalibration(btn.dataset.id);
+    });
+  });
+  app.querySelectorAll(".calib-quick-xls").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.id;
+      if (!id) return;
+      btn.disabled = true;
+      const txt = btn.textContent;
+      btn.textContent = "⏳";
+      downloadSensorFormatCalibration(id).finally(() => { btn.disabled = false; btn.textContent = txt; });
     });
   });
   app.querySelectorAll(".calib-quick-dl").forEach((btn) => {
@@ -11378,6 +11401,85 @@ async function downloadRawCalibrationFiles(installationId) {
     console.error("Raw download failed:", e);
     showToast(`❌ Raw download failed: ${e.message || e}`, true);
   }
+}
+
+/* ============================================================
+   v3.9.52 — Sensor-format calibration .xls
+   Input  (CSV / Excel / ODS from Akash): col A = millivolt, col B = fuel litre
+                                          (e.g. "217, 2")
+   Output (.xls, sheet "Sheet1"):  "Fuel Liter *" | "Voltage*"
+                                   litre         | millivolt / 1000
+   ============================================================ */
+function calibRowsToSensorRows(aoa) {
+  const rows = Array.isArray(aoa) ? aoa : [];
+  const num = (v) => {
+    if (typeof v === "number") return Number.isFinite(v) ? v : null;
+    const t = String(v ?? "").replace(/,/g, "").trim();
+    if (!t || !/^[-+]?\d*\.?\d+(e[-+]?\d+)?$/i.test(t)) return null;
+    return Number(t);
+  };
+  // Optional header row: find which column is litre / which is voltage
+  let mvCol = 0, ltCol = 1, start = 0;
+  const first = (rows[0] || []).map((c) => String(c ?? "").toLowerCase());
+  if (first.length && first.every((c) => num(c) === null) && first.some((c) => c)) {
+    const li = first.findIndex((c) => /(liter|litre|fuel|^l$|ltr)/.test(c));
+    const vi = first.findIndex((c) => /(volt|mv|adc|raw)/.test(c));
+    if (li >= 0 && vi >= 0 && li !== vi) { ltCol = li; mvCol = vi; }
+    start = 1;
+  }
+  const out = [];
+  for (let r = start; r < rows.length; r++) {
+    const mv = num(rows[r]?.[mvCol]);
+    const lt = num(rows[r]?.[ltCol]);
+    if (mv === null || lt === null) continue;
+    out.push([lt, Math.round(mv) === mv ? mv / 1000 : Math.round(mv * 1000) / 1e6]);
+  }
+  return out;
+}
+
+function buildSensorFormatXlsBytes(aoa) {
+  const data = calibRowsToSensorRows(aoa);
+  if (!data.length) throw new Error("No numeric rows found (expected: millivolt, litre).");
+  const ws = XLSX.utils.aoa_to_sheet([["Fuel Liter *", "Voltage*"], ...data]);
+  ws["!cols"] = [{ wch: 17 }, { wch: 15 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+  return { bytes: XLSX.write(wb, { bookType: "biff8", type: "array" }), rowCount: data.length };
+}
+
+async function downloadSensorFormatCalibration(installationId) {
+  if (isFieldWorker(currentUser)) { showToast("Ye download sirf admin ke liye hai.", true); return; }
+  const inst = loadInstallations().find((i) => i.id === installationId);
+  if (!inst) { showToast("Installation not found.", true); return; }
+  const files = (Array.isArray(inst.calibrationFiles) ? inst.calibrationFiles : [])
+    .filter((f) => ["csv", "xls", "xlsx", "ods"].includes(calibFileExt(f)));
+  if (!files.length) { showToast("Koi CSV/Excel calibration file nahi mili.", true); return; }
+  showToast("Sensor format .xls ban raha hai…");
+  const outs = [];
+  const problems = [];
+  for (const f of files) {
+    try {
+      const blob = await fetchCalibrationFileBlob(f);
+      const wb = await workbookFromSpreadsheet(blob);
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+      const r = buildSensorFormatXlsBytes(aoa);
+      const base = String(f.name || "calibration").replace(/\.[^.]+$/, "").replace(/[^\w.\- ]+/g, "_");
+      outs.push({ name: `${base}.xls`, bytes: r.bytes, rows: r.rowCount });
+    } catch (e) {
+      problems.push(`${f.name}: ${e.message || e}`);
+    }
+  }
+  if (!outs.length) { showToast(`❌ ${problems[0] || "Convert nahi hua"}`, true); return; }
+  const veh = String(inst.vehicleNo || "vehicle").replace(/[^\w.\- ]+/g, "_");
+  if (outs.length === 1) {
+    downloadBlobAsFile(new Blob([outs[0].bytes], { type: "application/vnd.ms-excel" }), `${veh}-calibration.xls`);
+  } else {
+    const zip = new JSZip();
+    outs.forEach((o) => zip.file(o.name, o.bytes));
+    downloadBlobAsFile(await zip.generateAsync({ type: "blob" }), `${veh}-calibration-xls.zip`);
+  }
+  showToast(`✓ ${outs.length} file${outs.length > 1 ? "s" : ""} (${outs.reduce((a, o) => a + o.rows, 0)} rows)` + (problems.length ? ` · ⚠ ${problems.length} skip` : ""), problems.length > 0);
 }
 
 /**
