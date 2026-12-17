@@ -961,7 +961,6 @@ async function updateInstallationCalibrationFiles(installationId, files) {
     .from("installations")
     .update({
       calibration_files: Array.isArray(files) ? files : [],
-      updated_at: new Date().toISOString(),
     })
     .eq("id", installationId)
     .select()
@@ -1043,8 +1042,7 @@ async function updateInstallationVehiclePhotos(installationId, photos) {
     .from("installations")
     .update({
       vehicle_photos: Array.isArray(photos) ? photos : [],
-      updated_at: new Date().toISOString(),
-    })
+          })
     .eq("id", installationId)
     .select()
     .single();
