@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.53";
+const APP_VERSION = "3.9.55";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -8862,12 +8862,13 @@ function renderInstallationsPage() {
                   <td class="mono">${escapeHtml(i.macId || "—")}</td>
                   <td>${liveBadge}</td>
                   <td class="date-cell">${escapeHtml(formatDateTime(i.createdAt))}</td>
-                  <td class="row-actions">
+                  <td class="ra-cell"><div class="ra-inline">
                     <button type="button" class="btn btn-outline btn-sm view-tl-btn" data-id="${i.id}" title="View vehicle timeline">📅</button>
                     <button type="button" class="btn btn-outline btn-sm calib-quick-up" data-id="${i.id}" title="Upload calibration file(s): PDF / Excel / ODS / CSV / photo">📎⬆</button>
                     <button type="button" class="btn btn-outline btn-sm edit-btn" data-id="${i.id}" title="Edit">✎</button>
                     <button type="button" class="btn btn-outline btn-sm live-toggle-btn" data-id="${i.id}" title="Set Live status">🟢/🔴</button>
                     <button type="button" class="btn btn-danger btn-sm admin-delete-install-btn" data-id="${i.id}" title="Delete installation (restores stock)">🗑</button>
+                  </div>
                   </td>
                 </tr>`;
                       })
