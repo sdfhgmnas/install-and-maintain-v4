@@ -12618,3 +12618,95 @@ select:focus {
 
 /* v3.9.48 — Not my SIM badge */
 .badge-danger.not-my-sim{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;font-weight:700;white-space:nowrap;margin-left:4px}
+
+/* ============================================================
+   v3.9.51 — THEME-COLOUR TABLE BORDERS
+   Outer frame + grid lines in the header blue. Uses border-collapse:separate
+   so borders stay visible on the sticky header.
+   ============================================================ */
+:root { --table-line: #1d4ed8; --table-line-soft: #bfd0f5; }
+.table-wrap {
+  border: 1.5px solid var(--table-line);
+  border-radius: 10px;
+}
+.table-wrap table {
+  border-collapse: separate !important;
+  border-spacing: 0;
+}
+.table-wrap table th,
+.table-wrap table td {
+  border-right: 1px solid var(--table-line-soft);
+  border-bottom: 1px solid var(--table-line-soft);
+}
+.table-wrap table th:last-child,
+.table-wrap table td:last-child { border-right: none; }
+.table-wrap table tbody tr:last-child td { border-bottom: none; }
+.table-wrap table thead th {
+  border-right: 1px solid rgba(255,255,255,0.28);
+  border-bottom: 1.5px solid var(--table-line);
+}
+.table-wrap table thead th:last-child { border-right: none; }
+@media (min-width: 1024px) {
+  .table-wrap { overflow-x: clip; }   /* keep rounded corners clipping the header */
+}
+
+/* ============================================================
+   v3.9.54 — Installations table: compact rows + one-line action icons
+   ============================================================ */
+.installs-table-desktop table th,
+.installs-table-desktop table td {
+  padding: 7px 10px !important;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+.installs-table-desktop table td { font-size: 0.86rem; }
+.installs-table-desktop table td.mono { white-space: nowrap; }
+.installs-table-desktop table td.date-cell { white-space: nowrap; font-size: 0.8rem; }
+.installs-table-desktop table th { padding-top: 9px !important; padding-bottom: 9px !important; white-space: nowrap; }
+.installs-table-desktop .ra-cell { width: 1%; white-space: nowrap; }
+.ra-inline { display: flex; flex-wrap: nowrap; gap: 4px; justify-content: flex-end; align-items: center; }
+.ra-inline .btn {
+  padding: 0 6px !important;
+  min-width: 30px; height: 30px;
+  font-size: 0.8rem !important;
+  line-height: 1; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+}
+.installs-table-desktop .badge { padding: 2px 8px; font-size: 0.72rem; }
+
+/* ============================================================
+   v3.9.55 — ALL TABLES: compact rows + action icons on one line
+   (same look as Installations; generalises the v3.9.54 rules)
+   ============================================================ */
+.table-wrap table th,
+.table-wrap table td {
+  padding: 7px 10px !important;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+.table-wrap table td { font-size: 0.86rem; }
+.table-wrap table th { padding-top: 9px !important; padding-bottom: 9px !important; white-space: nowrap; }
+.table-wrap table td.mono, .table-wrap table td.date-cell { white-space: nowrap; }
+.table-wrap table td.date-cell { font-size: 0.8rem; }
+.table-wrap table .badge, .table-wrap table .pill { padding: 2px 8px; font-size: 0.72rem; }
+
+/* <td class="row-actions"> was display:flex (breaks table-cell layout + wraps icons) */
+.table-wrap table td.row-actions {
+  display: table-cell !important;
+  white-space: nowrap;
+  width: 1%;
+  text-align: right;
+}
+.table-wrap table td.row-actions > .btn,
+.table-wrap table td.row-actions > button,
+.table-wrap table td.row-actions > label {
+  display: inline-flex !important;
+  align-items: center; justify-content: center;
+  vertical-align: middle;
+  margin: 0 0 0 4px;
+  padding: 0 7px !important;
+  min-width: 30px; height: 30px;
+  font-size: 0.78rem !important;
+  line-height: 1; border-radius: 8px;
+}
+.table-wrap table td.row-actions > :first-child { margin-left: 0; }
