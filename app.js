@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.55";
+const APP_VERSION = "3.9.56";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -1684,6 +1684,9 @@ function scheduleRefresh() {
   refreshTimer = setTimeout(async () => {
     try {
       await refreshAllData();
+      // v3.9.56 — never rebuild a form the user is filling in (it reset GPS model to FMB
+      // and cleared typed fields). Data is refreshed in the background; form re-reads it on submit.
+      if (view === "install" || view === "repair") return;
       render();
     } catch (err) {
       showToast(err.message || "Live sync failed.", true);
