@@ -5,7 +5,7 @@ const toast = document.getElementById("toast");
 
 // App version — bump on every meaningful edit so deployed copies are
 // visibly identifiable.
-const APP_VERSION = "3.9.56";
+const APP_VERSION = "3.9.57";
 
 const USERS = {
   akash:     { password: "akash",     role: "akash" },
@@ -5141,6 +5141,17 @@ async function deleteAkashMaintenance(recordId) {
   }
 }
 
+/* v3.9.56 — draft of the Install form survives re-render / reload / camera round-trip */
+const INSTALL_DRAFT_KEY = "gps_install_draft_v1";
+function clearInstallDraft() { try { localStorage.removeItem(INSTALL_DRAFT_KEY); } catch (e) {} }
+function readInstallDraft() {
+  try {
+    const d = JSON.parse(localStorage.getItem(INSTALL_DRAFT_KEY) || "null");
+    if (!d || d.user !== currentUser || Date.now() - (d.ts || 0) > 6 * 3600 * 1000) return null;
+    return d;
+  } catch (e) { return null; }
+}
+
 function renderInstallForm() {
   app.innerHTML = `
     ${renderHeader("Installing New GPS", "Fill the fields below to register a new install")}
@@ -5207,7 +5218,7 @@ function renderInstallForm() {
   `;
 
   bindLogout();
-  document.getElementById("backBtn")?.addEventListener("click", () => setView("akash-home"));
+  document.getElementById("backBtn")?.addEventListener("click", () => { clearInstallDraft(); setView("akash-home"); });
 
   // GPS Model segmented control — toggle MAC + Sensor visibility
   let _gpsType = "FMB";
@@ -5244,6 +5255,32 @@ function renderInstallForm() {
     btn.addEventListener("click", () => applyGpsType(btn.dataset.type));
   });
   applyGpsType("FMB"); // default
+
+  // v3.9.56 — restore draft (model + typed fields), then keep saving it
+  const _draft = readInstallDraft();
+  const _ids = { imei: "instImei", vehicle: "instVehicle", sim: "instSim", mac: "instMac", sensor: "instSensor" };
+  if (_draft) {
+    applyGpsType(["Normal", "FMB", "FMC"].includes(_draft.type) ? _draft.type : "FMB");
+    Object.entries(_ids).forEach(([k, id]) => {
+      const el = document.getElementById(id);
+      if (el && _draft[k] && !((k === "mac" || k === "sensor") && _gpsType === "Normal")) el.value = _draft[k];
+    });
+  }
+  const _saveDraft = () => {
+    try {
+      const d = { user: currentUser, ts: Date.now(), type: _gpsType };
+      Object.entries(_ids).forEach(([k, id]) => { d[k] = document.getElementById(id)?.value || ""; });
+      if (Object.entries(_ids).every(([k]) => !d[k]) && d.type === "FMB") { clearInstallDraft(); return; }
+      localStorage.setItem(INSTALL_DRAFT_KEY, JSON.stringify(d));
+    } catch (e) {}
+  };
+  document.getElementById("installForm")?.addEventListener("input", _saveDraft);
+  seg?.querySelectorAll(".seg-btn").forEach((btn) => btn.addEventListener("click", _saveDraft));
+  // scanner fills values via JS (no input event) — also snapshot every second while the form is open
+  const _draftTimer = setInterval(() => {
+    if (!document.getElementById("installForm")) { clearInterval(_draftTimer); return; }
+    _saveDraft();
+  }, 1000);
 
   document.getElementById("installForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -5739,6 +5776,7 @@ function handleInstallSubmit(gpsType = "FMB") {
       }
 
       const saved = await insertInstallation(newInstall);
+      clearInstallDraft();
 
       // v3.9.19 — Agar GPS / SIM / Sensor stock me nahi hain, to pehle
       // auto-add kar do taaki consumeStockFor unhe consume kar sake
