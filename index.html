@@ -109,7 +109,8 @@
           const modalOpen = document.querySelector(".modal-overlay:not(.hidden)");
           const a = document.activeElement;
           const typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
-          if (!modalOpen && !typing) doReload();
+          const formOpen = document.querySelector("#installForm, #repairForm");
+          if (!modalOpen && !typing && !formOpen) doReload();
           else b.querySelector("span:nth-child(2)").textContent =
             "New update ready — tap Reload when you finish what you're doing.";
         }, 3000);
